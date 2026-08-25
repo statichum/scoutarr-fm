@@ -495,6 +495,7 @@ def run_config(config_path):
     headers = {
         "Authorization": f"Token {lb['user_token']}",
         "Content-Type": "application/json",
+        "User-Agent": USER_AGENT,
     }
 
     section_id = get_music_section_id(plex_url, plex_token, library_name)
@@ -597,10 +598,11 @@ def run_single(track_mbid, score, plex_user, artist, title):
         username = lb["username"]
         mb_url = config["musicbrainz"]["musicbrainz_url"]
 
-        headers = {
-            "Authorization": f"Token {lb['user_token']}",
-            "Content-Type": "application/json",
-        }
+	headers = {
+	    "Authorization": f"Token {lb['user_token']}",
+   	    "Content-Type": "application/json",
+            "User-Agent": USER_AGENT,
+	}
 
         stats = {"total": 0, "resolved": 0, "failed": 0, "updated": 0}
 
