@@ -3,6 +3,8 @@
 import socket
 socket.has_ipv6 = False
 import sys
+import time
+import requests
 import yaml
 from pathlib import Path
 from typing import Dict, Any, List, Optional, Tuple
@@ -20,6 +22,7 @@ from lidarr_sidecar import lidarr_run_import
 from plex_sidecar import plex_run_playlists
 
 USER_AGENT = "scoutarr.fm/0.6 (christuckey.uk)"
+MISSING_PLAYLIST_RECHECK_SECONDS = 7 * 24 * 60 * 60
 
 
 
@@ -271,13 +274,31 @@ def main():
                 if week_id in created_plex_weeks:
                     continue
 
+                if time.time() < info.get("missing_retry_after", 0):
+                    log(f"→ Skipping unavailable playlist {playlist_id} ({week_id}); recheck deferred")
+                    continue
+
                 log(f"→ Creating Plex playlist for archived week: {week_id}")
 
-                pl = lb_get_playlist(
-                    cfg,
-                    playlist_id,
-                    user_agent=USER_AGENT
-                )
+                try:
+                    pl = lb_get_playlist(
+                        cfg,
+                        playlist_id,
+                        user_agent=USER_AGENT
+                    )
+                except requests.exceptions.HTTPError as exc:
+                    status = exc.response.status_code if exc.response is not None else None
+                    if status not in (404, 410):
+                        raise
+                    info["missing_http_status"] = status
+                    info["missing_retry_after"] = time.time() + MISSING_PLAYLIST_RECHECK_SECONDS
+                    save_state(state)
+                    log(f"⚠ Playlist {playlist_id} ({week_id}) unavailable (HTTP {status}); "
+                        "skipping and rechecking in 7 days")
+                    continue
+
+                info.pop("missing_http_status", None)
+                info.pop("missing_retry_after", None)
 
                 contract["weekly"]["previous"] = {
                     "mbid": playlist_id,
@@ -291,6 +312,8 @@ def main():
                 created_plex_weeks.add(week_id)
 
                 playlist_state[playlist_id]["plex_created"] = True
+                user_state["created_plex_weeks"] = sorted(created_plex_weeks)
+                save_state(state)
 
         if need_cf:
             cf_artists = lb_get_cf_artists(cfg, user_agent=USER_AGENT)
