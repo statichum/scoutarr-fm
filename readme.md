@@ -94,3 +94,19 @@ Cron inside the container runs this every 3 hours to check for new artists and p
 
 ---
 
+
+### Unavailable archived playlists
+
+If ListenBrainz returns HTTP 404 or 410 for an archived playlist, Scoutarr
+records that playlist ID as unavailable in `/state/scoutarr.json`, continues
+with the remaining archives and users, and rechecks the ID after seven days.
+It does not mark that playlist or its week as imported. Another playlist ID
+for the same week can still be processed. Successful retrieval clears the
+unavailable status. Other HTTP errors retain their existing error handling.
+Archive progress is checkpointed before collaborative filtering runs.
+
+Regression tests (with `requests` and `PyYAML` installed):
+
+```sh
+python -m unittest discover -s tests -v
+```

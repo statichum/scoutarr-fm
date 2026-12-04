@@ -69,7 +69,7 @@ def lb_get_with_backoff(
 
 
         except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response else "unknown"
+            status = e.response.status_code if e.response is not None else "unknown"
             log(f"✗ ListenBrainz HTTP {status}, not retryable")
             raise
 
