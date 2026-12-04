@@ -110,3 +110,18 @@ Regression tests (with `requests` and `PyYAML` installed):
 ```sh
 python -m unittest discover -s tests -v
 ```
+
+### Multiple playlists for the same week
+
+Normally Scoutarr sends the newest week to Lidarr and older weeks to Plex.
+If ListenBrainz publishes multiple IDs with the same week label, creation
+timestamps determine which is newest (with playlist ID as a deterministic
+tie-breaker). Only that newest ID is held back from Plex; the older IDs can
+be imported. Duplicate weeks receive persistent A/B/C labels, initially in
+creation order, and Plex names such as `ListenBrainz Weekly Explore 2026-W46 A`.
+Ordinary single-playlist weeks keep their existing names and behaviour.
+
+Completion is tracked per playlist ID, so importing A does not suppress B.
+Existing per-playlist completion flags are preserved, and missing flags fall
+back to the legacy week lists. A Plex attempt with no matching tracks or
+incomplete configuration remains retryable rather than being marked complete.

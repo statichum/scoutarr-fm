@@ -30,7 +30,7 @@ MISSING_PLAYLIST_RECHECK_SECONDS = 7 * 24 * 60 * 60
 # Helpers
 # ------------------------------------------------------------
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 def log(msg: str):
     ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -86,6 +86,43 @@ def week_key_from_title(title: str) -> Optional[Tuple[int, int]]:
 def normalize_playlist_id(identifier: str) -> str:
     return identifier.rstrip("/").split("/")[-1]
 
+
+def playlist_timestamp(value: str) -> datetime:
+    if not value:
+        return datetime.min.replace(tzinfo=timezone.utc)
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return parsed.replace(tzinfo=timezone.utc) if parsed.tzinfo is None else parsed
+
+
+def variant_label(index: int) -> str:
+    label = ""
+    while index >= 0:
+        label = chr(65 + index % 26) + label
+        index = index // 26 - 1
+    return label
+
+
+def assign_playlist_variants(playlist_state):
+    """Persist distinct labels only for weeks with multiple playlist IDs."""
+    groups = {}
+    for playlist_id, info in playlist_state.items():
+        if info.get("week_id"):
+            groups.setdefault(info["week_id"], []).append((playlist_id, info))
+    for entries in groups.values():
+        if len(entries) < 2:
+            continue
+        entries.sort(key=lambda item: (playlist_timestamp(item[1].get("first_seen")), item[0]))
+        used = {info["variant"] for _, info in entries if info.get("variant")}
+        index = 0
+        for _, info in entries:
+            if info.get("variant"):
+                continue
+            while variant_label(index) in used:
+                index += 1
+            info["variant"] = variant_label(index)
+            used.add(info["variant"])
+
+
 # ------------------------------------------------------------
 # Main
 # ------------------------------------------------------------
@@ -128,14 +165,14 @@ def main():
                 log("⚠ No Weekly Exploration playlists available.")
                 continue
 
-        weekly_ranked: List[Tuple[Tuple[int, int], str, Dict[str, Any]]] = []
+        weekly_ranked = []
         for meta in weekly_list:
             key = week_key_from_title(meta.get("title", ""))
             if key:
-                weekly_ranked.append((key, meta.get("date", ""), meta))
+                weekly_ranked.append((key, playlist_timestamp(meta.get("date", "")), meta))
 
         weekly_ranked.sort(
-            key=lambda x: (x[0], x[1]),
+            key=lambda x: (x[0], x[1], x[2]["mbid"]),
             reverse=True
         )
 
@@ -160,22 +197,8 @@ def main():
             user_state.setdefault("imported_lidarr_weeks", [])
         )
 
-        weekly_unique = []
-
-        seen_weeks = set()
-
-        for _, _, meta in weekly_ranked:
-            week_id = build_week_id_from_title(meta.get("title", ""))
-            if not week_id:
-                continue
-
-            if week_id in seen_weeks:
-                continue
-
-            seen_weeks.add(week_id)
-            weekly_unique.append(meta)
-
-        current_meta = weekly_unique[0] if len(weekly_unique) >= 1 else None
+        current_meta = weekly_ranked[0][2]
+        current_playlist_id = current_meta["mbid"]
 
         new_playlists = []
 
@@ -194,6 +217,13 @@ def main():
                 }
 
                 new_playlists.append(playlist_id)
+
+        # Per-ID flags already exist in current state files. Only fall back to
+        # legacy week lists when an individual flag is absent.
+        for info in playlist_state.values():
+            info.setdefault("plex_created", info.get("week_id") in created_plex_weeks)
+            info.setdefault("imported_to_lidarr", info.get("week_id") in imported_lidarr_weeks)
+        assign_playlist_variants(playlist_state)
 
         log(f"→ Found {len(new_playlists)} new playlist(s)")
 
@@ -220,7 +250,7 @@ def main():
         if (
             current_meta
             and need_weekly
-            and current_week_id not in imported_lidarr_weeks
+            and not playlist_state[current_playlist_id]["imported_to_lidarr"]
         ):
 
             pl = lb_get_playlist(
@@ -268,17 +298,18 @@ def main():
                 if not week_id:
                     continue
 
-                if week_id == current_week_id:
+                if playlist_id == current_playlist_id:
                     continue
 
-                if week_id in created_plex_weeks:
+                if info["plex_created"]:
                     continue
 
                 if time.time() < info.get("missing_retry_after", 0):
                     log(f"→ Skipping unavailable playlist {playlist_id} ({week_id}); recheck deferred")
                     continue
 
-                log(f"→ Creating Plex playlist for archived week: {week_id}")
+                log(f"→ Creating Plex playlist for archive: {week_id} "
+                    f"{info.get('variant', '')} [{playlist_id}]")
 
                 try:
                     pl = lb_get_playlist(
@@ -302,12 +333,14 @@ def main():
 
                 contract["weekly"]["previous"] = {
                     "mbid": playlist_id,
+                    "variant": info.get("variant"),
                     "title": pl.get("title"),
                     "week_id": week_id,
                     "tracks": lb_extract_tracks_from_playlist(pl),
                 }
 
-                plex_run_playlists(cfg, contract, user_agent=USER_AGENT)
+                if not plex_run_playlists(cfg, contract, user_agent=USER_AGENT):
+                    continue
 
                 created_plex_weeks.add(week_id)
 
@@ -331,8 +364,8 @@ def main():
             if current_week_id:
                 imported_lidarr_weeks.add(current_week_id)
 
-            if current_meta:
-                playlist_state[current_meta["mbid"]]["imported_to_lidarr"] = True
+            if contract["weekly"]["current"]:
+                playlist_state[current_playlist_id]["imported_to_lidarr"] = True
 
         user_state["created_plex_weeks"] = sorted(created_plex_weeks)
 

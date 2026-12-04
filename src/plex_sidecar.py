@@ -167,15 +167,15 @@ def _score(lb: LBTrack, p: PlexTrack) -> float:
 # Entry point
 # ------------------------------------------------------------
 
-def plex_run_playlists(cfg: Dict, contract: Dict, user_agent: str = "") -> None:
+def plex_run_playlists(cfg: Dict, contract: Dict, user_agent: str = "") -> bool:
     plex = cfg.get("plex") or {}
     if not plex.get("enabled"):
-        return
+        return False
 
     weekly = contract.get("weekly", {}).get("previous")
     if not weekly:
         log("⚠ Plex: no previous week provided.")
-        return
+        return False
 
     base = plex.get("plex-url")
     token = plex.get("plex-token")
@@ -184,13 +184,16 @@ def plex_run_playlists(cfg: Dict, contract: Dict, user_agent: str = "") -> None:
 
     if not base or not token or not library:
         log("✗ Plex config incomplete.")
-        return
+        return False
 
     machine = _plex_machine_id(base, token)
     section = _plex_section_id(base, token, library)
 
     today = datetime.now().strftime("%d/%m")
     title = f"{prefix} {today}"
+    if weekly.get("variant"):
+        # The source week keeps same-week variants identifiable across runs.
+        title = f"{prefix} {weekly['week_id']} {weekly['variant']}"
 
     tracks = [
         LBTrack(
@@ -222,7 +225,7 @@ def plex_run_playlists(cfg: Dict, contract: Dict, user_agent: str = "") -> None:
 
     if not matched:
         log("✗ Plex: no matched tracks.")
-        return
+        return False
 
     uri = f"server://{machine}/com.plexapp.plugins.library/library/metadata/" + ",".join(matched)
     requests.post(
@@ -262,3 +265,5 @@ def plex_run_playlists(cfg: Dict, contract: Dict, user_agent: str = "") -> None:
         )
 
         log(f"✓ Removed: {p['title']}")
+
+    return True

@@ -57,7 +57,7 @@ class MissingPlaylistTests(unittest.TestCase):
                      'date': '2026-11-09T00:00:00Z'}],
                 'lb_get_playlist': fetch,
                 'plex_run_playlists': lambda cfg, contract, **kw: self.created.append(
-                    (cfg['listenbrainz']['username'], contract['weekly']['previous']['mbid'])),
+                    (cfg['listenbrainz']['username'], contract['weekly']['previous']['mbid'])) or True,
             }
             for name, value in mocks.items():
                 stack.enter_context(patch.object(scoutarr, name, value))
